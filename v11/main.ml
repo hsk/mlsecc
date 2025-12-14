@@ -1,0 +1,153 @@
+open Printf
+open Parser
+
+let parse c = 
+    try let lexbuf = Lexing.from_channel c in  
+            program Lexer.token lexbuf 
+    with Parsing.Parse_error -> failwith "Parse failure!"
+
+type gen_mode = GEN_LVAL | GEN_RVAL
+
+let gen_func_prologue g ast =
+    printf "  # gen_func_prologue\n";
+    printf "  push rbp\n";
+    printf "  mov rbp, rsp\n";
+    g
+
+let gen_func_epilogue g =
+    printf "  # gen_func_epilogue\n";
+    printf "  mov rsp, rbp\n";
+    printf "  pop rbp\n";
+    printf "  ret\n"
+
+let label = ref 0
+let gen_new_label g =
+    incr label;
+    !label
+let labels = ref []
+
+let rec gen_expr g gen_mode e =
+    let f e1 e2 ss =
+        printf "  # gen_binary_expr\n";
+        gen_expr g GEN_RVAL e1;
+        gen_expr g GEN_RVAL e2;
+        List.iter (printf "  %s\n") ("pop rdi"::"pop rax"::ss@["push rax"]);
+    in
+    let f2 e1 e2 ss =
+        printf "  # gen_assign_expr\n";
+        gen_expr g GEN_LVAL e1;
+        gen_expr g GEN_RVAL e2;
+        List.iter (printf "  %s\n") ("pop rdi"::"pop rax"::ss);
+    in
+    match e.v with
+    | Int i ->
+        printf "  # gen_int_expr\n";
+        printf "  push %d\n" i
+    | Add(e1,e2) -> f e1 e2 ["add rax, rdi"]
+    | Sub(e1,e2) -> f e1 e2 ["sub rax, rdi"]
+    | Mul(e1,e2) -> f e1 e2 ["imul rax, rdi"]
+    | Div(e1,e2) -> f e1 e2 ["cqo";"idiv rdi"]
+    | Mod(e1,e2) -> f e1 e2 ["cqo";"idiv rdi";"mov rax, rdx"]
+    | Eq(e1,e2) -> f e1 e2 ["cmp rax, rdi";"sete al";"movzb rax, al"]
+    | Ne(e1,e2) -> f e1 e2 ["cmp rax, rdi";"setne al";"movzb rax, al"]
+    | Lt(e1,e2) -> f e1 e2 ["cmp rax, rdi";"setl al";"movzb rax, al"]
+    | Le(e1,e2) -> f e1 e2 ["cmp rax, rdi";"setle al";"movzb rax, al"]
+    | Assign(e1,e2) -> f2 e1 e2 ["mov [rax], rdi";"push rdi"]
+    | Var x ->
+        let node_idx = List.assoc x g in
+        let offset = 8 + node_idx * 8 in
+        printf "  # gen_lvar\n";
+        printf "  mov rax, rbp\n";
+        printf "  sub rax, %d\n" offset;
+        printf "  push rax\n";
+        if gen_mode = GEN_RVAL then begin
+            printf "  pop rax\n";
+            printf "  push [rax]\n"
+        end
+
+let rec gen_stmt g = function
+    | Return e ->
+        printf "  # gen_return_stmt\n";
+        gen_expr g GEN_RVAL e;
+        printf "  pop rax\n";
+        gen_func_epilogue g
+    | VarDecl name -> ()
+    | Block body ->
+        List.iter (gen_stmt g) body
+    | Expr e ->
+        gen_expr g GEN_RVAL e;
+        printf "  pop rax\n"
+    | If(e,s1,s2) ->
+        printf "  # gen_if_stmt\n";
+        let label = gen_new_label g in
+        gen_expr g GEN_RVAL e;
+        printf "  pop rax\n";
+        printf "  cmp rax, 0\n";
+        printf "  je .Lelse%d\n" label;
+        gen_stmt g s1;
+        printf "  jmp .Lend%d\n" label;
+        printf ".Lelse%d:\n" label;
+        begin match s2 with
+        | Some s -> gen_stmt g s
+        | None -> ()
+        end;
+        printf ".Lend%d:\n" label
+    | For(e1,e2,e3,s) ->
+        printf "  # gen_for_stmt\n";
+        let label = gen_new_label g in
+        labels := label :: !labels;
+        gen_expr g GEN_RVAL e1;
+        printf ".Lbegin%d:\n" label;
+        gen_expr g GEN_RVAL e2;
+        printf "  pop rax\n";
+        printf "  cmp rax, 0\n";
+        printf "  je .Lend%d\n" label;
+        gen_stmt g s;
+        printf ".Lcontinue%d:\n" label;
+        gen_expr g GEN_RVAL e3;
+        printf "  pop rax\n";
+        printf "  jmp .Lbegin%d\n" label;
+        printf ".Lend%d:\n" label;
+        labels := List.tl !labels
+    | Continue ->
+        printf "  # gen_continue_stmt\n";
+        printf "  jmp .Lcontinue%d\n" (List.hd !labels)
+    | Break ->
+        printf "  # gen_break_stmt\n";
+        printf "  jmp .Lend%d\n" (List.hd !labels)
+
+let rec find_vars g body =
+    List.fold_left (fun (n,env) e ->
+        match e with
+        | VarDecl name when not (List.mem_assoc name env) ->
+            (n+1,(name,n)::env)
+        | Block body -> find_vars (n,env) body
+        | For(_,_,_,s) -> find_vars (n,env) [s]
+        | If(_,s1,s2) ->
+            let g = find_vars (n,env) [s1] in
+            begin match s2 with
+            | None -> g
+            | Some s -> find_vars g [s]
+            end
+        | _ -> (n,env)
+    ) g body
+
+let gen_func = function
+    | Fundef(name,body) ->
+        printf ".globl %s\n" name;
+        printf "%s:\n" name;
+        labels := [];
+        let n,g = gen_func_prologue (0,[]) body in
+        let n,g = find_vars (n,g) body in
+        printf "  sub rsp, %d\n" (32*8);
+        (* printf "  sub rsp, %d\n" (n*8); *)
+        List.iter (gen_stmt g) body;
+        gen_func_epilogue g
+
+let gen prog =
+    printf ".intel_syntax noprefix\n\n";
+    List.iter gen_func prog
+
+let _ =
+    let prog = parse stdin in
+    gen prog

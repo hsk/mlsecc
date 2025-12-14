@@ -1,0 +1,61 @@
+%{
+type 't annot = {v: 't}
+let a v = {v}
+type exprK = Int of int | Var of string | Add of expr * expr | Sub of expr * expr
+          | Mul of expr * expr | Div of expr * expr | Mod of expr * expr
+          | Eq of expr * expr | Ne of expr * expr | Lt of expr * expr | Le of expr * expr
+          | Assign of expr * expr
+and expr = exprK annot
+type stmt = Return of expr | Expr of expr | VarDecl of string | Block of stmt list
+          | If of expr * stmt * stmt option | For of expr * expr * expr * stmt
+type toplevel = Fundef of string * stmt list
+type program = toplevel list
+%}
+%token <string> IDENT
+%token <int> INT
+%token RETURN "return" SEMI ";" ADD "+" SUB "-" STAR "*" DIV "/" MOD "%"
+%token TINT "int" LPAREN "(" RPAREN ")" LBRACE "{" RBRACE "}" EOF
+%token EQ "==" NE "!=" LT "<" GT ">" LE "<=" GE ">=" ASSIGN "="
+%token IF "if" ELSE "else" FOR "for"
+%start program
+%type <program> program
+%%
+primary_expr        : IDENT                                     {a(Var($1))}
+                    | INT                                       {a(Int($1))}
+                    | "(" expr ")"                              {$2}
+unary_expr          : primary_expr                              {$1}
+                    | "-" unary_expr                            {a(Sub(a(Int 0),$2))}
+multiplicative_expr : unary_expr                                {$1}
+                    | multiplicative_expr "*" unary_expr        {a(Mul($1,$3))}
+                    | multiplicative_expr "/" unary_expr        {a(Div($1,$3))}
+                    | multiplicative_expr "%" unary_expr        {a(Mod($1,$3))}
+additive_expr       : multiplicative_expr                       {$1}
+                    | additive_expr "+" multiplicative_expr     {a(Add($1,$3))}
+                    | additive_expr "-" multiplicative_expr     {a(Sub($1,$3))}
+relational_expr     : additive_expr                             {$1}
+                    | relational_expr "<" additive_expr         {a(Lt($1,$3))}
+                    | relational_expr ">" additive_expr         {a(Lt($3,$1))}
+                    | relational_expr "<=" additive_expr        {a(Le($1,$3))}
+                    | relational_expr ">=" additive_expr        {a(Le($3,$1))}
+equality_expr       : relational_expr                           {$1}
+                    | equality_expr "==" relational_expr        {a(Eq($1,$3))}
+                    | equality_expr "!=" relational_expr        {a(Ne($1,$3))}
+assignment_expr     : equality_expr                             {$1}
+                    | equality_expr "=" assignment_expr         {a(Assign($1,$3))}
+expr                : assignment_expr                           {$1}
+return_stmt         : "return" expr ";"                         {Return($2)}
+if_stmt             : "if" "(" expr ")" stmt "else" stmt        {If($3,$5,Some $7)}
+                    | "if" "(" expr ")" stmt                    {If($3,$5,None)}
+for_stmt            : "for" "(" expr ";" expr ";" expr ")" stmt {For($3,$5,$7,$9)}
+var_decl            : "int" IDENT ";"                           {VarDecl $2}
+expr_stmt           : expr ";"                                  {Expr $1}
+block_stmt          : "{" stmt* "}"                             {$2}
+stmt                : return_stmt                               {$1}
+                    | if_stmt                                   {$1}
+                    | for_stmt                                  {$1}
+                    | block_stmt                                {Block $1}
+                    | var_decl                                  {$1}
+                    | expr_stmt                                 {$1}
+func_decl_or_def    : "int" IDENT "(" ")" block_stmt            {Fundef($2,$5)}
+toplebel            : func_decl_or_def                          {$1}
+program             : toplebel* EOF                             {$1}

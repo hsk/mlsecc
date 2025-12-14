@@ -1,0 +1,10 @@
+int main() {
+    int i;
+    int ret;
+    i = 0;
+    ret = 0;
+    for (i = 0; i < 10; i = i + 1) {
+        ret = ret + i;
+    }
+    return ret;
+}

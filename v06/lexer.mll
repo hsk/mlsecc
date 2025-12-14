@@ -1,0 +1,31 @@
+{
+open Parser
+exception Eof
+}
+let alpha = ['a'-'z' 'A'-'Z' '_']
+let alnum = ['a'-'z' 'A'-'Z' '_' '0'-'9']
+rule token = parse
+  | [' ' '\t' '\n']   { token lexbuf }
+  | "//" [^ '\n']+    { token lexbuf }
+  | ['0'-'9']+ as i   { INT(int_of_string i) }
+  | alpha alnum* as i { match i with
+                        | "return" -> RETURN
+                        | "int" -> TINT
+                        | _ -> IDENT(i) }
+  | '+'               { ADD }
+  | '-'               { SUB }
+  | '*'               { STAR }
+  | '/'               { DIV }
+  | '%'               { MOD }
+  | "=="              { EQ }
+  | "!="              { NE }
+  | '<'               { LT }
+  | '>'               { GT }
+  | "<="              { LE }
+  | ">="              { GE }
+  | '('               { LPAREN }
+  | ')'               { RPAREN }
+  | '{'               { LBRACE }
+  | '}'               { RBRACE }
+  | ';'               { SEMI }
+  | eof               { EOF }
